@@ -49,3 +49,6 @@ To run it, unzip and run `OverlayTimer.exe`. It needs Windows 10 or 11, which al
 | Ctrl+Alt+H | Show / hide |
 | Ctrl+Alt+M | Next mode |
 | Ctrl+Alt+T | Toggle click-through |
+
+## License
+[MIT](LICENSE) (c) 2026 Aakash Radhakrishnan
