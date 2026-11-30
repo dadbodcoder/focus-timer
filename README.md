@@ -9,6 +9,15 @@ It's based on [clemensv/stopwatch](https://github.com/clemensv/stopwatch). It's 
 .\OverlayTimer.exe
 ```
 
+## Download & share
+GitHub Actions builds the app on every push to `main`. You can download that build from the run's **Artifacts** section on the Actions tab.
+To publish a zip you can share, push a version tag. This creates a GitHub Release with `OverlayTimer-vX.Y.Z.zip` attached:
+```powershell
+git tag v1.0.1
+git push origin v1.0.1
+```
+To run it, unzip and run `OverlayTimer.exe`. It needs Windows 10 or 11, which already include the .NET Framework 4.8 it uses. The exe isn't code-signed, so Windows SmartScreen may say "Windows protected your PC" the first time. Click **More info → Run anyway**.
+
 ## Using it
 - **Drag** the widget anywhere. **Double-click** it to start or pause. **Hover** over it to show the play, reset and mode buttons.
 - **Right-click** it to switch modes, set the countdown length or focus timings, change the size or background opacity, turn sound on or off, turn on click-through, or set it to start with Windows.
