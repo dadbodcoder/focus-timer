@@ -273,6 +273,212 @@ namespace OverlayTimer
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
         [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint flags);
         [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr hMon, ref MONITORINFO mi);
+        [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hWnd, int attr, ref int value, int size);
+        public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWA_BORDER_COLOR = 34, DWMWCP_ROUND = 2;
+    }
+
+    // ---------------------------------------------------------------- theme
+    // Dark, rounded Windows 11-style menus. .NET Framework WPF only ships the Windows 7-era "Aero2" menu look,
+    // so the menu templates are defined here and merged into the application resources.
+    static class Theme
+    {
+        const string MenuXaml = @"
+<ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+                    xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
+  <SolidColorBrush x:Key='MenuBg' Color='#FF202028'/>
+  <SolidColorBrush x:Key='MenuBorder' Color='#3DFFFFFF'/>
+  <SolidColorBrush x:Key='MenuFg' Color='#FFF2F2F5'/>
+  <SolidColorBrush x:Key='MenuMuted' Color='#FF8E8E9A'/>
+  <SolidColorBrush x:Key='MenuHover' Color='#1FFFFFFF'/>
+  <FontFamily x:Key='MenuFont'>Segoe UI Variable Text, Segoe UI</FontFamily>
+  <FontFamily x:Key='IconFont'>Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+  <Style TargetType='ContextMenu'>
+    <Setter Property='OverridesDefaultStyle' Value='True'/>
+    <Setter Property='SnapsToDevicePixels' Value='True'/>
+    <Setter Property='HasDropShadow' Value='False'/>
+    <Setter Property='Foreground' Value='{StaticResource MenuFg}'/>
+    <Setter Property='FontFamily' Value='{StaticResource MenuFont}'/>
+    <Setter Property='FontSize' Value='13'/>
+    <Setter Property='Grid.IsSharedSizeScope' Value='True'/>
+    <Setter Property='Template'>
+      <Setter.Value>
+        <ControlTemplate TargetType='ContextMenu'>
+          <Grid Margin='6,4,14,16'>
+            <Border CornerRadius='10' Background='#FF000000' Opacity='0.5'>
+              <Border.Effect><BlurEffect Radius='14'/></Border.Effect>
+              <Border.RenderTransform><TranslateTransform Y='4'/></Border.RenderTransform>
+            </Border>
+            <Border Background='{StaticResource MenuBg}' BorderBrush='{StaticResource MenuBorder}'
+                    BorderThickness='1' CornerRadius='10' Padding='4' MinWidth='200'>
+              <StackPanel IsItemsHost='True' KeyboardNavigation.DirectionalNavigation='Cycle'/>
+            </Border>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key='{x:Static MenuItem.SeparatorStyleKey}' TargetType='Separator'>
+    <Setter Property='OverridesDefaultStyle' Value='True'/>
+    <Setter Property='Template'>
+      <Setter.Value>
+        <ControlTemplate TargetType='Separator'>
+          <Border Height='1' Margin='10,4' Background='#24FFFFFF'/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style TargetType='MenuItem'>
+    <Setter Property='OverridesDefaultStyle' Value='True'/>
+    <Setter Property='Foreground' Value='{StaticResource MenuFg}'/>
+    <Setter Property='FontFamily' Value='{StaticResource MenuFont}'/>
+    <Setter Property='FontSize' Value='13'/>
+    <Setter Property='Template'>
+      <Setter.Value>
+        <ControlTemplate TargetType='MenuItem'>
+          <Border x:Name='Bd' Background='Transparent' CornerRadius='6' Padding='8,6,8,6' Margin='0,1'>
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width='24'/>
+                <ColumnDefinition Width='*'/>
+                <ColumnDefinition Width='Auto' SharedSizeGroup='MenuGesture'/>
+                <ColumnDefinition Width='18'/>
+              </Grid.ColumnDefinitions>
+              <TextBlock x:Name='Check' Text='&#xE73E;' FontFamily='{StaticResource IconFont}' FontSize='12'
+                         VerticalAlignment='Center' Visibility='Hidden'/>
+              <ContentPresenter Grid.Column='1' ContentSource='Header' RecognizesAccessKey='True' VerticalAlignment='Center'/>
+              <TextBlock x:Name='Gesture' Grid.Column='2' Text='{TemplateBinding InputGestureText}' Margin='28,0,0,0'
+                         Foreground='{StaticResource MenuMuted}' FontSize='12' VerticalAlignment='Center'/>
+              <TextBlock x:Name='Arrow' Grid.Column='3' Text='&#xE76C;' FontFamily='{StaticResource IconFont}' FontSize='10'
+                         Foreground='{StaticResource MenuMuted}' HorizontalAlignment='Right' VerticalAlignment='Center' Visibility='Collapsed'/>
+              <Popup x:Name='PART_Popup' Placement='Right' HorizontalOffset='-2' VerticalOffset='-9'
+                     IsOpen='{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}'
+                     AllowsTransparency='True' Focusable='False' PopupAnimation='Fade'>
+                <Grid Margin='6,4,14,16' Grid.IsSharedSizeScope='True'>
+                  <Border CornerRadius='10' Background='#FF000000' Opacity='0.5'>
+                    <Border.Effect><BlurEffect Radius='14'/></Border.Effect>
+                    <Border.RenderTransform><TranslateTransform Y='4'/></Border.RenderTransform>
+                  </Border>
+                  <Border Background='{StaticResource MenuBg}' BorderBrush='{StaticResource MenuBorder}'
+                          BorderThickness='1' CornerRadius='10' Padding='4' MinWidth='180'>
+                    <StackPanel IsItemsHost='True' KeyboardNavigation.DirectionalNavigation='Cycle'/>
+                  </Border>
+                </Grid>
+              </Popup>
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property='IsHighlighted' Value='True'>
+              <Setter TargetName='Bd' Property='Background' Value='{StaticResource MenuHover}'/>
+            </Trigger>
+            <Trigger Property='IsChecked' Value='True'>
+              <Setter TargetName='Check' Property='Visibility' Value='Visible'/>
+            </Trigger>
+            <Trigger Property='Role' Value='SubmenuHeader'>
+              <Setter TargetName='Arrow' Property='Visibility' Value='Visible'/>
+              <Setter TargetName='Gesture' Property='Visibility' Value='Collapsed'/>
+            </Trigger>
+            <Trigger Property='IsEnabled' Value='False'>
+              <Setter Property='Foreground' Value='{StaticResource MenuMuted}'/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+</ResourceDictionary>";
+
+        public static void Apply(Application app)
+        {
+            app.Resources.MergedDictionaries.Add((ResourceDictionary)System.Windows.Markup.XamlReader.Parse(MenuXaml));
+        }
+
+        // ---- WinForms tray menu
+        static readonly SD.Color Bg = SD.Color.FromArgb(32, 32, 40), Hover = SD.Color.FromArgb(52, 52, 62),
+                                 Line = SD.Color.FromArgb(58, 58, 68), Fg = SD.Color.FromArgb(242, 242, 245);
+
+        public static void Style(WF.ContextMenuStrip m)
+        {
+            m.Renderer = new DarkRenderer();
+            m.BackColor = Bg;
+            m.ForeColor = Fg;
+            m.Font = new SD.Font("Segoe UI", 9.75f);
+            m.ShowImageMargin = false;
+            m.ShowCheckMargin = true;
+            m.Padding = new WF.Padding(4, 6, 4, 6);
+            foreach (WF.ToolStripItem it in m.Items)
+                if (it is WF.ToolStripMenuItem) it.Padding = new WF.Padding(0, 4, 8, 4);
+            m.Opened += (o, e) =>
+            {
+                int round = Native.DWMWCP_ROUND, border = Line.R | (Line.G << 8) | (Line.B << 16);
+                try
+                {
+                    Native.DwmSetWindowAttribute(m.Handle, Native.DWMWA_WINDOW_CORNER_PREFERENCE, ref round, 4);
+                    Native.DwmSetWindowAttribute(m.Handle, Native.DWMWA_BORDER_COLOR, ref border, 4);
+                }
+                catch { } // older Windows: square corners
+            };
+        }
+
+        class DarkColors : WF.ProfessionalColorTable
+        {
+            public override SD.Color ToolStripDropDownBackground { get { return Bg; } }
+            public override SD.Color ImageMarginGradientBegin { get { return Bg; } }
+            public override SD.Color ImageMarginGradientMiddle { get { return Bg; } }
+            public override SD.Color ImageMarginGradientEnd { get { return Bg; } }
+            public override SD.Color MenuBorder { get { return Line; } }
+            public override SD.Color MenuItemBorder { get { return Hover; } }
+            public override SD.Color MenuItemSelected { get { return Hover; } }
+            public override SD.Color SeparatorDark { get { return Line; } }
+            public override SD.Color SeparatorLight { get { return Bg; } }
+        }
+
+        class DarkRenderer : WF.ToolStripProfessionalRenderer
+        {
+            public DarkRenderer() : base(new DarkColors()) { RoundedEdges = false; }
+
+            protected override void OnRenderMenuItemBackground(WF.ToolStripItemRenderEventArgs e)
+            {
+                if (!e.Item.Selected || !e.Item.Enabled) return;
+                var r = new SD.Rectangle(2, 1, e.Item.Width - 4, e.Item.Height - 2);
+                e.Graphics.SmoothingMode = SD.Drawing2D.SmoothingMode.AntiAlias;
+                using (var path = new SD.Drawing2D.GraphicsPath())
+                using (var b = new SD.SolidBrush(Hover))
+                {
+                    int d = 8;
+                    path.AddArc(r.Left, r.Top, d, d, 180, 90);
+                    path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+                    path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                    path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+                    path.CloseFigure();
+                    e.Graphics.FillPath(b, path);
+                }
+            }
+
+            protected override void OnRenderItemText(WF.ToolStripItemTextRenderEventArgs e)
+            {
+                e.TextColor = Fg;
+                base.OnRenderItemText(e);
+            }
+
+            protected override void OnRenderItemCheck(WF.ToolStripItemImageRenderEventArgs e)
+            {
+                using (var f = new SD.Font("Segoe MDL2 Assets", 9f))
+                    WF.TextRenderer.DrawText(e.Graphics, "", f, e.ImageRectangle, Fg,
+                        WF.TextFormatFlags.HorizontalCenter | WF.TextFormatFlags.VerticalCenter);
+            }
+
+            protected override void OnRenderSeparator(WF.ToolStripSeparatorRenderEventArgs e)
+            {
+                int y = e.Item.Height / 2;
+                using (var p = new SD.Pen(Line))
+                    e.Graphics.DrawLine(p, 10, y, e.Item.Width - 10, y);
+            }
+
+            protected override void OnRenderToolStripBorder(WF.ToolStripRenderEventArgs e) { } // DWM draws the rounded border
+        }
     }
 
     // ---------------------------------------------------------------- overlay
@@ -1468,6 +1674,7 @@ namespace OverlayTimer
                 miCd.Checked = s.Mode == Mode.Countdown;
                 miClick.Checked = s.ClickThrough;
             };
+            Theme.Style(m);
             tray.ContextMenuStrip = m;
             tray.MouseClick += (o, e) => { if (e.Button == WF.MouseButtons.Left) ToggleVisibility(); };
         }
@@ -1602,6 +1809,7 @@ namespace OverlayTimer
                 }
                 WF.Application.EnableVisualStyles();
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                Theme.Apply(app);
                 var w = new OverlayWindow(Settings.Load(), Stats.Load());
                 w.Show();
                 app.Run();
