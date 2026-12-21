@@ -514,6 +514,26 @@ namespace OverlayTimer
         readonly int myPid = System.Diagnostics.Process.GetCurrentProcess().Id;
         readonly Dictionary<uint, string> procNames = new Dictionary<uint, string>();
         System.Media.SoundPlayer tickPlayer;
+        DispatcherTimer tick, pulseTimer;
+        long pulseStartMs;
+        const int PulseFps = 10;
+        static readonly TimeSpan FastTick = TimeSpan.FromMilliseconds(100), SlowTickInterval = TimeSpan.FromMilliseconds(250);
+        static readonly SolidColorBrush OvertimeTextBrush = Frozen(Rgb(0xFCA5A5));
+        static readonly Dictionary<Color, SolidColorBrush> accentBrushes = new Dictionary<Color, SolidColorBrush>();
+
+        static SolidColorBrush Frozen(Color c)
+        {
+            var b = new SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        }
+
+        static SolidColorBrush AccentBrush(Color c)
+        {
+            SolidColorBrush b;
+            if (!accentBrushes.TryGetValue(c, out b)) { b = Frozen(c); accentBrushes[c] = b; }
+            return b;
+        }
         long lastTickMs;
         int pulseKind = -1, lastTickSec = -1, lastDots = -1, distractSecs, slowCount;
         DateTime? pausedSince;
@@ -583,16 +603,29 @@ namespace OverlayTimer
             };
             LocationChanged += OnLocationChanged;
 
-            var tick = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(100) };
+            // Normal priority (not Render): the timer never needs to jump ahead of input or drawing.
+            tick = new DispatcherTimer(DispatcherPriority.Normal) { Interval = SlowTickInterval };
             tick.Tick += (o, e) =>
             {
+                // Stats and alarms always run so a hidden timer still counts and rings.
                 AccumulateStats();
                 ProcessAlarms();
-                Render();
-                UpdateProximity();
-                UpdateOpacity();
+                Render(); // a hidden window doesn't redraw; this keeps the tray tooltip current
+                if (IsVisible)
+                {
+                    UpdateProximity();
+                    UpdateOpacity();
+                }
+                // Only a running stopwatch shows tenths; everything else changes once a second.
+                var want = IsVisible && s.Mode == Mode.Stopwatch && swClock.Running ? FastTick : SlowTickInterval;
+                if (tick.Interval != want) tick.Interval = want;
             };
             tick.Start();
+            IsVisibleChanged += (o, e) =>
+            {
+                if (IsVisible) Render();
+                else UpdatePulse(0); // stop the endless pulse animation while nobody can see it
+            };
 
             var slow = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             slow.Tick += (o, e) => SlowTick();
@@ -829,11 +862,11 @@ namespace OverlayTimer
             var accentBrush = dot.Fill as SolidColorBrush;
             if (accentBrush == null || accentBrush.Color != accent)
             {
-                var b = new SolidColorBrush(accent);
+                var b = AccentBrush(accent);
                 dot.Fill = b;
                 progressFill.Fill = b;
             }
-            timeText.Foreground = overtime ? new SolidColorBrush(Rgb(0xFCA5A5)) : Brushes.White;
+            timeText.Foreground = overtime ? OvertimeTextBrush : Brushes.White;
             timeText.Opacity = paused ? 0.6 : 1.0;
             progressTrack.Visibility = progress < 0 ? Visibility.Collapsed : Visibility.Visible;
             if (progress >= 0) progressScale.ScaleX = progress;
@@ -914,23 +947,37 @@ namespace OverlayTimer
         // Breathing dot: 0 = still, 1 = focus rhythm (4 s), 2 = break rhythm (7 s).
         void UpdatePulse(int kind)
         {
-            if (!s.QBreath) kind = 0;
+            if (!s.QBreath || !IsVisible) kind = 0;
             if (kind == pulseKind) return;
             pulseKind = kind;
             if (kind == 0)
             {
-                dot.BeginAnimation(OpacityProperty, null);
-                dotScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                dotScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                if (pulseTimer != null) pulseTimer.Stop();
+                dot.Opacity = 1;
+                dotScale.ScaleX = dotScale.ScaleY = 1;
                 return;
             }
-            var half = TimeSpan.FromSeconds(kind == 1 ? 2.0 : 3.5);
-            var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
-            dot.BeginAnimation(OpacityProperty, new DoubleAnimation(0.4, 1, half)
-                { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease });
-            var sc = new DoubleAnimation(0.8, 1.35, half) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease };
-            dotScale.BeginAnimation(ScaleTransform.ScaleXProperty, sc);
-            dotScale.BeginAnimation(ScaleTransform.ScaleYProperty, sc);
+            // Stepped by hand rather than with a WPF animation: an endless animation keeps WPF's clock
+            // and the transparent (layered) window redrawing at full rate, which costs far more than
+            // a few small updates a second. PulseFps steps look the same on a dot this size.
+            pulseStartMs = uptime.ElapsedMilliseconds;
+            if (pulseTimer == null)
+            {
+                pulseTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(1000.0 / PulseFps) };
+                pulseTimer.Tick += (o, e) => StepPulse();
+            }
+            StepPulse();
+            pulseTimer.Start();
+        }
+
+        // One breath: 0.4 -> 1 opacity and 0.8 -> 1.35 size and back, sine-eased (4 s focus, 7 s break).
+        void StepPulse()
+        {
+            double period = pulseKind == 1 ? 4.0 : 7.0;
+            double t = (uptime.ElapsedMilliseconds - pulseStartMs) / 1000.0 / period;
+            double x = 0.5 - 0.5 * Math.Cos(2 * Math.PI * t);
+            dot.Opacity = 0.4 + 0.6 * x;
+            dotScale.ScaleX = dotScale.ScaleY = 0.8 + 0.55 * x;
         }
 
         // Last 10 seconds: soft tick each second and the digits grow a little.
